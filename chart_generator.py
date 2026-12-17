@@ -1,4 +1,4 @@
-"""TSV parsing and OpenCV-backed chart rendering."""
+"""TSV parsing and matplotlib-backed chart rendering."""
 
 from __future__ import annotations
 
@@ -6,28 +6,21 @@ import csv
 import io
 import math
 import os
-from pathlib import Path
+import textwrap
 
-import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.patches import Patch
+from PIL import Image
 
 
 _LABEL_HEADERS = {"label", "name", "category", "nazwa", "kategoria"}
 _VALUE_HEADERS = {"value", "amount", "number", "wartość", "wartosc", "liczba"}
+_BG = "#F9FAFC"
 _COLORS = [
-    (58, 124, 192),
-    (231, 142, 64),
-    (83, 163, 113),
-    (203, 91, 93),
-    (143, 111, 190),
-    (76, 169, 178),
-    (211, 177, 69),
-    (192, 116, 161),
-    (126, 145, 83),
-    (119, 133, 157),
-    (224, 112, 63),
-    (84, 149, 210),
+    "#3A7CC0", "#E78E40", "#53A371", "#CB5B5D", "#8F6FBE", "#4CA9B2",
+    "#D3B145", "#C074A1", "#7E9153", "#77859D", "#E0703F", "#5495D2",
 ]
 
 
@@ -95,203 +88,111 @@ def sort_data(
     raise ValueError(f"Nieobsługiwany sposób sortowania: {sort_order}")
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    windows_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-    for name in ("segoeui.ttf", "arial.ttf"):
-        font_path = windows_fonts / name
-        if font_path.exists():
-            return ImageFont.truetype(str(font_path), size=size)
-    return ImageFont.load_default()
+def _to_array(fig: Figure) -> np.ndarray:
+    """Render a figure to an RGB numpy array."""
+    canvas = FigureCanvasAgg(fig)
+    canvas.draw()
+    return np.asarray(canvas.buffer_rgba())[:, :, :3].copy()
 
 
-def _draw_text(image: np.ndarray, items: list[tuple[str, tuple[int, int], int, tuple[int, int, int]]]) -> np.ndarray:
-    pil_image = Image.fromarray(image)
-    draw = ImageDraw.Draw(pil_image)
-    for text, position, size, color in items:
-        draw.text(position, text, font=_font(size), fill=color, anchor="mm")
-    return np.asarray(pil_image).copy()
+def _style_legend(legend) -> None:
+    """Make the legend heading bold and slightly larger."""
+    legend.get_title().set_fontweight("bold")
+    legend.get_title().set_fontsize(13)
 
 
-def _wrap_label(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, max_width: int) -> list[str]:
-    words = text.split()
-    if not words:
-        return [text]
-
-    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = f"{current} {word}".strip()
-        if measure.textbbox((0, 0), candidate, font=font)[2] <= max_width:
-            current = candidate
-            continue
-        if current:
-            lines.append(current)
-        current = ""
-        piece = ""
-        for character in word:
-            candidate_piece = piece + character
-            if piece and measure.textbbox((0, 0), candidate_piece, font=font)[2] > max_width:
-                lines.append(piece)
-                piece = character
-            else:
-                piece = candidate_piece
-        current = piece
-    if current:
-        lines.append(current)
-    return lines
-
-
-def _draw_wrapped_text(
-    image: np.ndarray,
-    text: str,
-    x: int,
-    y: int,
-    max_width: int,
-    size: int,
-    color: tuple[int, int, int],
-    line_height: int,
-) -> tuple[np.ndarray, int]:
-    font = _font(size)
-    for line in _wrap_label(text, font, max_width):
-        image = _draw_text(image, [(line, (x, y), size, color)])
-        y += line_height
-    return image, y
-
-
-def _new_canvas(width: int, height: int) -> np.ndarray:
-    return np.full((height, width, 3), (249, 250, 252), dtype=np.uint8)
-
-
-def _draw_title(image: np.ndarray, title: str) -> np.ndarray:
-    return _draw_text(image, [(title, (image.shape[1] // 2, 48), 30, (35, 44, 58))])
-
-
-def _render_pie(data: list[tuple[str, float]]) -> np.ndarray:
+def _render_pie(data: list[tuple[str, float]], title: str) -> np.ndarray:
     if any(value < 0 for _, value in data):
         raise ValueError("Wykres kołowy nie obsługuje wartości ujemnych.")
     total = sum(value for _, value in data)
     if total <= 0:
         raise ValueError("Suma wartości na wykresie kołowym musi być większa od zera.")
 
-    legend_x = 620
-    legend_width = 330
-    legend_font = _font(16)
-    legend_rows: list[tuple[str, int, int]] = []
-    for label, value in data:
-        text = f"{label} — {value:g} ({value / total:.1%})"
-        lines = _wrap_label(text, legend_font, legend_width)
-        legend_rows.append((text, len(lines), len(lines) * 25 + 8))
-    height = max(680, 145 + sum(row[2] for row in legend_rows))
-    image = _draw_title(_new_canvas(1000, height), "Wykres kołowy")
-
-    center = (320, height // 2)
-    radius = min(225, (height - 150) // 2)
-    angle = -90.0
-    for index, (_, value) in enumerate(data):
-        if value == 0:
-            continue
-        sweep = value / total * 360
-        end_angle = angle + sweep
-        steps = max(2, int(sweep / 2))
-        arc = [
-            (
-                int(center[0] + radius * math.cos(math.radians(angle + sweep * step / steps))),
-                int(center[1] + radius * math.sin(math.radians(angle + sweep * step / steps))),
-            )
-            for step in range(steps + 1)
-        ]
-        points = np.array([center, *arc], dtype=np.int32)
-        cv2.fillPoly(image, [points], _COLORS[index % len(_COLORS)])
-        angle = end_angle
-
-    y = (height - sum(row[2] for row in legend_rows)) // 2
-    for index, (text, line_count, row_height) in enumerate(legend_rows):
-        color = _COLORS[index % len(_COLORS)]
-        cv2.rectangle(image, (legend_x, y + 3), (legend_x + 18, y + 21), color, thickness=-1)
-        baseline = y + 12
-        font = _font(16)
-        for line in _wrap_label(text, font, legend_width):
-            image = _draw_text(image, [(line, (legend_x + 190, baseline), 16, (52, 61, 75))])
-            baseline += 25
-        y += row_height
-    return image
-
-
-def _render_bar(data: list[tuple[str, float]]) -> np.ndarray:
-    count = len(data)
-    width = max(1000, min(3000, 170 + count * 100))
-    height = 760
-    image = _draw_title(_new_canvas(width, height), "Wykres słupkowy")
-
-    left, right, top, bottom = 95, 45, 130, 570
-    plot_width = width - left - right
-    plot_height = bottom - top
     values = [value for _, value in data]
-    minimum, maximum = min(0.0, min(values)), max(0.0, max(values))
-    if minimum == maximum:
-        maximum = 1.0
-    padding = (maximum - minimum) * 0.08
-    minimum -= padding
-    maximum += padding
+    legend = [
+        textwrap.fill(f"{label} — {value:g} ({value / total:.1%})", 40)
+        for label, value in data
+    ]
+    colors = [_COLORS[i % len(_COLORS)] for i in range(len(data))]
 
-    for step in range(6):
-        value = minimum + (maximum - minimum) * step / 5
-        y = int(top + (maximum - value) / (maximum - minimum) * plot_height)
-        cv2.line(image, (left, y), (width - right, y), (224, 228, 234), 1)
-        image = _draw_text(image, [(f"{value:.3g}", (left - 40, y), 13, (93, 102, 116))])
-
-    zero_y = int(top + (maximum - 0) / (maximum - minimum) * plot_height)
-    cv2.line(image, (left, zero_y), (width - right, zero_y), (98, 109, 124), 2)
-    slot_width = plot_width / count
-    for index, (label, value) in enumerate(data):
-        center_x = int(left + slot_width * (index + 0.5))
-        value_y = int(top + (maximum - value) / (maximum - minimum) * plot_height)
-        bar_width = max(4, min(70, int(slot_width * 0.62)))
-        color = _COLORS[index % len(_COLORS)]
-        cv2.rectangle(
-            image,
-            (center_x - bar_width // 2, min(zero_y, value_y)),
-            (center_x + bar_width // 2, max(zero_y, value_y)),
-            color,
-            thickness=-1,
+    fig = Figure(figsize=(10, max(6.8, 0.45 * len(data) + 2)), dpi=100, facecolor=_BG)
+    ax = fig.add_subplot(facecolor=_BG)
+    wedges, _ = ax.pie(
+        values,
+        colors=colors,
+        startangle=90,
+        counterclock=False,
+        wedgeprops={"edgecolor": _BG},
+    )
+    _style_legend(
+        ax.legend(
+            wedges,
+            legend,
+            title="Legenda",
+            loc="center left",
+            bbox_to_anchor=(1.0, 0.5),
+            frameon=False,
+            alignment="left",
         )
-        value_label_y = max(top - 16, value_y - 15) if value >= 0 else min(bottom + 18, value_y + 18)
-        image = _draw_text(image, [(f"{value:g}", (center_x, value_label_y), 13, (52, 61, 75))])
-        image, _ = _draw_wrapped_text(
-            image,
-            label,
-            center_x,
-            bottom + 45,
-            max(24, int(slot_width - 8)),
-            13,
-            (52, 61, 75),
-            18,
+    )
+    ax.set_title(title, fontsize=18)
+    fig.subplots_adjust(left=0.03, right=0.58, top=0.9, bottom=0.05)
+    return _to_array(fig)
+
+
+def _render_bar(data: list[tuple[str, float]], title: str) -> np.ndarray:
+    labels = [textwrap.fill(label, 12) for label, _ in data]
+    values = [value for _, value in data]
+    colors = [_COLORS[i % len(_COLORS)] for i in range(len(data))]
+
+    fig = Figure(
+        figsize=(max(12, min(32, 4.5 + len(data))), 7.6), dpi=100, facecolor=_BG
+    )
+    ax = fig.add_subplot(facecolor=_BG)
+    bars = ax.bar(range(len(data)), values, color=colors, width=0.62)
+    ax.bar_label(bars, fmt="%g", padding=3)
+    ax.axhline(0, color="#626D7C", linewidth=1.5)
+    ax.set_xticks(range(len(data)), labels)
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color="#E0E4EA")
+    ax.margins(y=0.1)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.set_title(title, fontsize=18)
+    handles = [
+        Patch(facecolor=color, label=textwrap.fill(f"{label} — {value:g}", 28))
+        for color, (label, value) in zip(colors, data)
+    ]
+    _style_legend(
+        ax.legend(
+            handles=handles,
+            title="Legenda",
+            loc="center left",
+            bbox_to_anchor=(1.01, 0.5),
+            frameon=False,
+            fontsize=11,
+            alignment="left",
         )
-
-    legend_x, legend_y = width - 190, 96
-    cv2.rectangle(image, (legend_x, legend_y - 9), (legend_x + 18, legend_y + 9), _COLORS[0], -1)
-    image = _draw_text(image, [("Wartość", (legend_x + 67, legend_y), 15, (52, 61, 75))])
-    return image
+    )
+    fig.tight_layout()
+    return _to_array(fig)
 
 
-def render_chart(data: list[tuple[str, float]], chart_type: str) -> np.ndarray:
-    """Render a chart as an RGB image using OpenCV for chart geometry."""
+def render_chart(
+    data: list[tuple[str, float]], chart_type: str, title: str | None = None
+) -> np.ndarray:
+    """Render a chart as an RGB image; title defaults to the chart type name."""
     if not data:
         raise ValueError("Brak danych do wyświetlenia.")
     if chart_type == "pie":
-        return _render_pie(data)
+        return _render_pie(data, title or "Wykres kołowy")
     if chart_type == "bar":
-        return _render_bar(data)
+        return _render_bar(data, title or "Wykres słupkowy")
     raise ValueError(f"Nieobsługiwany typ wykresu: {chart_type}")
 
 
 def save_chart(image: np.ndarray, path: str | os.PathLike[str]) -> None:
-    """Save an RGB image as PNG, including paths containing non-ASCII characters."""
-    success, encoded = cv2.imencode(".png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
-    if not success:
-        raise OSError("Nie udało się zakodować wykresu do formatu PNG.")
+    """Save an RGB image as PNG."""
     try:
-        encoded.tofile(path)
+        Image.fromarray(image).save(path, format="PNG")
     except OSError as error:
         raise OSError(f"Nie udało się zapisać wykresu: {error}") from error

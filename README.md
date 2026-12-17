@@ -1,6 +1,6 @@
 # Wykresy z plików TSV
 
-Prosta aplikacja desktopowa do tworzenia wykresów kołowych i słupkowych z plików TSV. Interfejs jest zbudowany w Tkinterze, a geometria wykresów jest rysowana w OpenCV. Pillow odpowiada za czytelne opisy, również z polskimi znakami.
+Prosta aplikacja desktopowa do tworzenia wykresów kołowych i słupkowych z plików TSV. Interfejs jest zbudowany w Tkinterze, a wykresy są rysowane w matplotlib (renderer Agg) i wyświetlane jako obraz w podglądzie.
 
 ## Wymagania i uruchomienie
 

@@ -332,7 +332,7 @@ class ChartApp:
             self.data = parse_tsv_text(self._editor_tsv())
             chart_key = "pie" if self.chart_type.get() == "Kołowy" else "bar"
             chart_data = sort_data(self.data, _SORT_OPTIONS[self.sort_order.get()])
-            self.chart_image = render_chart(chart_data, chart_key)
+            self.chart_image = render_chart(chart_data, chart_key, Path(path).stem)
         except (OSError, ValueError) as error:
             self.chart_image = None
             self.save_button.configure(state=tk.DISABLED)
