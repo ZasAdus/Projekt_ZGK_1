@@ -11,7 +11,6 @@ from PIL import Image, ImageTk
 
 from chart_generator import parse_tsv_text, render_chart, save_chart, sort_data
 
-_EDITOR_SEPARATOR = " → "
 _SORT_OPTIONS = {
     "Brak sortowania": "none",
     "Nazwa A–Z": "name_asc",
@@ -32,22 +31,23 @@ class ChartApp:
         self.file_path = tk.StringVar()
         self.chart_type = tk.StringVar(value="Słupkowy")
         self.sort_order = tk.StringVar(value="Brak sortowania")
-        self.status = tk.StringVar(value="Wybierz plik TSV z dwiema kolumnami: nazwa i wartość.")
         self.data: list[tuple[str, float]] = []
         self.chart_image = None
         self.preview_image = None
 
-        header = ttk.Frame(root, padding=(24, 20, 24, 12))
+        header = ttk.Frame(root, padding=(28, 22, 28, 16))
         header.pack(fill=tk.X)
-        ttk.Label(header, text="Wykresy z TSV", style="Title.TLabel").pack(anchor=tk.W)
+        ttk.Label(header, text="Wykresy z TSV", style="Title.TLabel").pack(
+            anchor=tk.W, pady=(4, 0)
+        )
         ttk.Label(
             header,
-            text="Wczytaj dane, dopasuj widok i wygeneruj wykres.",
+            text="Wczytaj dane, dopasuj widok i nadaj im nową formę.",
             style="Muted.TLabel",
-        ).pack(anchor=tk.W, pady=(3, 0))
+        ).pack(anchor=tk.W, pady=(2, 0))
 
-        controls = ttk.Frame(root, padding=16, style="Card.TFrame")
-        controls.pack(fill=tk.X, padx=24)
+        controls = ttk.Frame(root, padding=(18, 14), style="Card.TFrame")
+        controls.pack(fill=tk.X, padx=28, pady=(0, 30))
         ttk.Label(controls, text="Plik TSV", style="Card.TLabel").grid(
             row=0, column=0, sticky="w", padx=(0, 10)
         )
@@ -67,35 +67,34 @@ class ChartApp:
             width=14,
         )
         chart_picker.grid(row=1, column=1, sticky="w", pady=(12, 0))
-        chart_picker.bind("<<ComboboxSelected>>", self._options_changed)
 
-        buttons = ttk.Frame(controls)
-        buttons.grid(row=2, column=0, columnspan=3, sticky="w", pady=(14, 0))
+        buttons = ttk.Frame(controls, style="Card.TFrame")
+        buttons.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(14, 0))
+        action_group = ttk.Frame(buttons, style="Card.TFrame")
+        action_group.pack(anchor=tk.CENTER)
         ttk.Button(
-            buttons,
+            action_group,
             text="Generuj wykres",
             command=self.generate_chart,
             style="Primary.TButton",
         ).pack(side=tk.LEFT)
         self.save_button = ttk.Button(
-            buttons, text="Zapisz jako PNG…", command=self.save_image, state=tk.DISABLED
+            action_group,
+            text="Zapisz jako PNG…",
+            command=self.save_image,
+            state=tk.DISABLED,
         )
         controls.columnconfigure(1, weight=1)
 
-        status_panel = ttk.Frame(root, padding=(12, 8), style="Card.TFrame")
-        status_panel.pack(fill=tk.X, padx=24, pady=(12, 12))
-        ttk.Label(status_panel, textvariable=self.status, style="CardMuted.TLabel").pack(
-            anchor=tk.W
-        )
 
         content = ttk.Frame(root)
-        content.pack(fill=tk.BOTH, expand=True, padx=24, pady=(0, 20))
-        content.columnconfigure(0, weight=4, minsize=400)
-        content.columnconfigure(1, weight=1, minsize=260)
+        content.pack(fill=tk.BOTH, expand=True, padx=28, pady=(0, 24))
+        content.columnconfigure(0, weight=3, minsize=380)
+        content.columnconfigure(1, weight=2, minsize=280)
         content.rowconfigure(0, weight=1)
 
-        chart_panel = ttk.Frame(content, padding=16, style="Card.TFrame")
-        chart_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        chart_panel = ttk.Frame(content, padding=(18, 16), style="Card.TFrame")
+        chart_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
         sort_controls = ttk.Frame(chart_panel, style="Card.TFrame")
         sort_controls.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
         ttk.Label(sort_controls, text="Sortuj wykres", style="CardMuted.TLabel").pack(
@@ -109,7 +108,7 @@ class ChartApp:
             width=18,
         )
         sort_picker.pack(side=tk.LEFT)
-        sort_picker.bind("<<ComboboxSelected>>", self._options_changed)
+        sort_picker.bind("<<ComboboxSelected>>", self._sort_changed)
 
         self.preview = ttk.Label(
             chart_panel,
@@ -120,17 +119,10 @@ class ChartApp:
         self.preview.pack(fill=tk.BOTH, expand=True)
         self.preview.bind("<Configure>", self._resize_preview)
 
-        editor_panel = ttk.Frame(content, padding=16, style="Card.TFrame")
-        editor_panel.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        editor_panel = ttk.Frame(content, padding=(18, 16), style="Card.TFrame")
+        editor_panel.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
         ttk.Label(editor_panel, text="Edytor danych", style="Section.TLabel").pack(
-            anchor=tk.W
-        )
-        ttk.Label(
-            editor_panel,
-            text="TSV · → oznacza separator kolumn",
-            style="CardMuted.TLabel",
-        ).pack(
-            anchor=tk.W, pady=(3, 10)
+            anchor=tk.W, pady=(5, 0)
         )
         self.editor = ScrolledText(
             editor_panel,
@@ -138,24 +130,24 @@ class ChartApp:
             undo=True,
             width=32,
             font=("Consolas", 10),
-            background="#0d1420",
-            foreground="#dce6f2",
-            insertbackground="#f2f6fc",
-            selectbackground="#315b8e",
-            selectforeground="#ffffff",
+            background="#f5f1e8",
+            foreground="#293b34",
+            insertbackground="#b95f42",
+            selectbackground="#d9e5d9",
+            selectforeground="#293b34",
             relief=tk.FLAT,
             borderwidth=0,
             highlightthickness=1,
-            highlightbackground="#2a3648",
-            highlightcolor="#69a7ff",
+            highlightbackground="#ded8cb",
+            highlightcolor="#b95f42",
             padx=10,
             pady=10,
         )
         self.editor.pack(fill=tk.BOTH, expand=True)
         self.editor.vbar.configure(
-            background="#273449",
-            activebackground="#40536d",
-            troughcolor="#0d1420",
+            background="#d6d0c4",
+            activebackground="#a6b5a7",
+            troughcolor="#f5f1e8",
             bd=0,
             highlightthickness=0,
             relief=tk.FLAT,
@@ -171,14 +163,14 @@ class ChartApp:
 
     def _configure_styles(self) -> None:
         colors = {
-            "background": "#10151f",
-            "surface": "#171f2d",
-            "surface_hover": "#243247",
-            "text": "#e5edf7",
-            "muted": "#9aa9bd",
-            "accent": "#8bbcff",
-            "accent_hover": "#a5cbff",
-            "border": "#2a3648",
+            "background": "#eee9df",
+            "surface": "#fffdf8",
+            "surface_hover": "#e5e9df",
+            "text": "#293b34",
+            "muted": "#78847a",
+            "accent": "#315c49",
+            "accent_hover": "#42725b",
+            "border": "#ded8cb",
         }
         style = ttk.Style(self.root)
         if "clam" in style.theme_names():
@@ -212,6 +204,18 @@ class ChartApp:
             font=("Segoe UI", 10),
         )
         style.configure(
+            "Eyebrow.TLabel",
+            background=colors["background"],
+            foreground="#b95f42",
+            font=("Segoe UI", 8, "bold"),
+        )
+        style.configure(
+            "Eyebrow.Card.TLabel",
+            background=colors["surface"],
+            foreground="#b95f42",
+            font=("Segoe UI", 8, "bold"),
+        )
+        style.configure(
             "Title.TLabel",
             background=colors["background"],
             foreground=colors["text"],
@@ -235,26 +239,26 @@ class ChartApp:
             "TButton",
             background=[
                 ("disabled", colors["surface"]),
-                ("active", "#30415a"),
+                ("active", "#d9e1d7"),
             ],
-            foreground=[("disabled", "#64748b"), ("active", colors["text"])],
+            foreground=[("disabled", "#a4aaa2"), ("active", colors["text"])],
         )
         style.configure(
             "Primary.TButton",
             background=colors["accent"],
-            foreground="#10151f",
+            foreground="#fffdf8",
         )
         style.map(
             "Primary.TButton",
             background=[
-                ("disabled", "#39485d"),
+                ("disabled", "#aeb9af"),
                 ("active", colors["accent_hover"]),
             ],
-            foreground=[("disabled", "#8996a8"), ("active", "#10151f")],
+            foreground=[("disabled", "#e7ebe5"), ("active", "#fffdf8")],
         )
         style.configure(
             "TEntry",
-            fieldbackground="#0d1420",
+            fieldbackground="#f5f1e8",
             foreground=colors["text"],
             bordercolor=colors["border"],
             lightcolor=colors["border"],
@@ -263,7 +267,7 @@ class ChartApp:
         )
         style.configure(
             "TCombobox",
-            fieldbackground="#0d1420",
+            fieldbackground="#f5f1e8",
             background=colors["surface_hover"],
             foreground=colors["text"],
             arrowcolor=colors["muted"],
@@ -274,23 +278,23 @@ class ChartApp:
         )
         style.map(
             "TCombobox",
-            fieldbackground=[("readonly", "#0d1420")],
+            fieldbackground=[("readonly", "#f5f1e8")],
             foreground=[("readonly", colors["text"])],
-            selectbackground=[("readonly", "#0d1420")],
+            selectbackground=[("readonly", "#f5f1e8")],
             selectforeground=[("readonly", colors["text"])],
         )
         style.configure("TPanedwindow", background=colors["background"])
-        self.root.option_add("*TCombobox*Listbox.background", "#0d1420")
+        self.root.option_add("*TCombobox*Listbox.background", "#f5f1e8")
         self.root.option_add("*TCombobox*Listbox.foreground", colors["text"])
-        self.root.option_add("*TCombobox*Listbox.selectBackground", "#315b8e")
-        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.root.option_add("*TCombobox*Listbox.selectBackground", "#d9e5d9")
+        self.root.option_add("*TCombobox*Listbox.selectForeground", colors["text"])
 
     def _insert_tab(self, _event: tk.Event) -> str:
-        self.editor.insert(tk.INSERT, _EDITOR_SEPARATOR)
+        self.editor.insert(tk.INSERT, "\t")
         return "break"
 
     def _editor_tsv(self) -> str:
-        return self.editor.get("1.0", "end-1c").replace(_EDITOR_SEPARATOR, "\t")
+        return self.editor.get("1.0", "end-1c")
 
     def choose_file(self) -> None:
         selected = filedialog.askopenfilename(
@@ -305,21 +309,18 @@ class ChartApp:
                 contents = file.read()
         except (OSError, UnicodeDecodeError) as error:
             self.data = []
-            self.status.set("Nie udało się wczytać pliku.")
             messagebox.showerror("Błąd wczytywania pliku", str(error), parent=self.root)
             return
         self.editor.delete("1.0", tk.END)
-        self.editor.insert("1.0", contents.replace("\t", _EDITOR_SEPARATOR))
+        self.editor.insert("1.0", contents)
         self.save_file_button.configure(state=tk.NORMAL)
         try:
             self.data = parse_tsv_text(contents)
         except ValueError:
             self.data = []
-            self.status.set("Plik wczytano do edytora; sprawdź format danych TSV.")
             return
-        self.status.set(f"Wczytano {len(self.data)} wierszy danych.")
 
-    def _options_changed(self, _event: tk.Event) -> None:
+    def _sort_changed(self, _event: tk.Event) -> None:
         if self.data:
             self.generate_chart()
 
@@ -339,14 +340,12 @@ class ChartApp:
             self.save_button.pack_forget()
             self.preview_image = None
             self.preview.configure(image="", text="Podgląd wykresu pojawi się tutaj.")
-            self.status.set("Nie udało się wygenerować wykresu.")
             messagebox.showerror("Błąd generowania wykresu", str(error), parent=self.root)
             return
 
         self.save_button.configure(state=tk.NORMAL)
         if not self.save_button.winfo_manager():
             self.save_button.pack(side=tk.LEFT, padx=(8, 0))
-        self.status.set(f"Wykres gotowy — liczba kategorii: {len(self.data)}.")
         self._resize_preview()
 
     def save_file(self) -> None:
@@ -359,7 +358,6 @@ class ChartApp:
         except OSError as error:
             messagebox.showerror("Błąd zapisu pliku", str(error), parent=self.root)
             return
-        self.status.set(f"Zapisano plik: {path}")
 
     def _resize_preview(self, _event: tk.Event | None = None) -> None:
         if self.chart_image is None:
@@ -389,7 +387,6 @@ class ChartApp:
         except OSError as error:
             messagebox.showerror("Błąd zapisu", str(error), parent=self.root)
             return
-        self.status.set(f"Zapisano wykres: {destination}")
 
 
 def main() -> None:
